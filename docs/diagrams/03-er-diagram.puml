@@ -1,97 +1,112 @@
-@startuml Modelo de Datos - Sistema Ticketero
+@startuml 03-er-diagram
+!theme plain
+title Sistema Ticketero Digital - Modelo de Datos ER
 
-!define Table(name,desc) class name as "desc" << (T,#FFAAAA) >>
-!define primary_key(x) <b>PK: x</b>
-!define foreign_key(x) <color:red>FK: x</color>
-!define unique(x) <color:green>UQ: x</color>
-
-hide methods
-hide stereotypes
-
-' Entidades
-
-Table(ticket, "ticket") {
-  primary_key(id: BIGSERIAL)
-  unique(codigo_referencia: UUID)
-  unique(numero: VARCHAR(10))
-  national_id: VARCHAR(20)
-  telefono: VARCHAR(20)
-  branch_office: VARCHAR(100)
-  queue_type: VARCHAR(20)
-  status: VARCHAR(20)
-  position_in_queue: INTEGER
-  estimated_wait_minutes: INTEGER
-  created_at: TIMESTAMP
-  updated_at: TIMESTAMP
-  foreign_key(assigned_advisor_id: BIGINT)
-  assigned_module_number: INTEGER
+entity "tickets" {
+  * id : UUID <<PK>>
+  --
+  * numero : VARCHAR(10) <<UK>>
+  * national_id_hash : VARCHAR(64)
+  telefono : VARCHAR(20)
+  * queue_type : VARCHAR(20)
+  * status : VARCHAR(20)
+  position_in_queue : INTEGER
+  estimated_wait_minutes : INTEGER
+  * created_at : TIMESTAMP
+  updated_at : TIMESTAMP
+  assigned_executive_id : UUID <<FK>>
+  assigned_module_number : INTEGER
+  completed_at : TIMESTAMP
+  --
+  INDEX: idx_queue_status_created (queue_type, status, created_at)
+  INDEX: idx_customer_active (national_id_hash) WHERE status IN ('EN_ESPERA', 'PROXIMO', 'ATENDIENDO')
 }
 
-Table(mensaje, "mensaje") {
-  primary_key(id: BIGSERIAL)
-  foreign_key(ticket_id: BIGINT)
-  plantilla: VARCHAR(50)
-  estado_envio: VARCHAR(20)
-  fecha_programada: TIMESTAMP
-  fecha_envio: TIMESTAMP
-  telegram_message_id: VARCHAR(50)
-  intentos: INTEGER
-  created_at: TIMESTAMP
+entity "executives" {
+  * id : UUID <<PK>>
+  --
+  * name : VARCHAR(100)
+  * email : VARCHAR(100) <<UK>>
+  * status : VARCHAR(20)
+  * module_number : INTEGER
+  queue_types : VARCHAR(20)[] 
+  assigned_tickets_count : INTEGER DEFAULT 0
+  current_ticket_id : UUID <<FK>>
+  * created_at : TIMESTAMP
+  --
+  INDEX: idx_status_queue_types (status, queue_types)
 }
 
-Table(advisor, "advisor") {
-  primary_key(id: BIGSERIAL)
-  name: VARCHAR(100)
-  email: VARCHAR(100)
-  status: VARCHAR(20)
-  module_number: INTEGER
-  assigned_tickets_count: INTEGER
-  created_at: TIMESTAMP
-  updated_at: TIMESTAMP
+entity "message_records" {
+  * id : BIGSERIAL <<PK>>
+  --
+  * ticket_id : UUID <<FK>>
+  * message_type : VARCHAR(50)
+  * status : VARCHAR(20)
+  attempts : INTEGER DEFAULT 0
+  scheduled_at : TIMESTAMP
+  sent_at : TIMESTAMP
+  telegram_message_id : VARCHAR(50)
+  sqs_message_id : VARCHAR(100)
+  dedupe_key : VARCHAR(100)
+  last_error : TEXT
+  * created_at : TIMESTAMP
+  --
+  UNIQUE: uk_ticket_message_type (ticket_id, message_type)
+  INDEX: idx_status_scheduled (status, scheduled_at)
+  INDEX: idx_sqs_message_id (sqs_message_id)
+}
+
+entity "audit_events" {
+  * id : BIGSERIAL <<PK>>
+  --
+  * event_type : VARCHAR(50)
+  * entity_type : VARCHAR(50)
+  * entity_id : VARCHAR(100)
+  * actor : VARCHAR(100)
+  * timestamp : TIMESTAMP
+  before_state : JSONB
+  after_state : JSONB
+  metadata : JSONB
+  --
+  INDEX: idx_entity_timestamp (entity_type, entity_id, timestamp)
+  INDEX: idx_event_type_timestamp (event_type, timestamp)
+  INDEX: idx_actor_timestamp (actor, timestamp)
+}
+
+entity "sqs_processing_log" {
+  * id : BIGSERIAL <<PK>>
+  --
+  * sqs_message_id : VARCHAR(100) <<UK>>
+  * queue_name : VARCHAR(100)
+  * message_body_hash : VARCHAR(64)
+  * processed_at : TIMESTAMP
+  processing_duration_ms : INTEGER
+  success : BOOLEAN
+  error_message : TEXT
+  consumer_instance : VARCHAR(50)
+  --
+  INDEX: idx_processed_at (processed_at)
+  INDEX: idx_queue_success (queue_name, success)
 }
 
 ' Relaciones
+tickets ||--o{ message_records : "1:N"
+tickets }o--|| executives : "N:1 (assigned)"
+executives ||--o| tickets : "1:0..1 (current)"
 
-ticket "1" -- "0..*" mensaje : "tiene mensajes programados"
-advisor "1" -- "0..*" ticket : "atiende tickets"
+' Relaciones conceptuales (no FK físicas)
+tickets ..> audit_events : "audited"
+message_records ..> audit_events : "audited"
+executives ..> audit_events : "audited"
+message_records ..> sqs_processing_log : "sqs_message_id"
 
-' Notas
+note top of tickets : "Particionado por created_at (mensual)\nRetención: 2 años"
 
-note right of ticket
-  **Estados posibles:**
-  - EN_ESPERA
-  - PROXIMO
-  - ATENDIENDO
-  - COMPLETADO
-  - CANCELADO
-  - NO_ATENDIDO
-  
-  **Tipos de cola:**
-  - CAJA
-  - PERSONAL_BANKER
-  - EMPRESAS
-  - GERENCIA
-end note
+note top of message_records : "Idempotencia: UK en (ticket_id, message_type)\nDeduplicación: dedupe_key para SQS"
 
-note right of mensaje
-  **Plantillas:**
-  - totem_ticket_creado
-  - totem_proximo_turno
-  - totem_es_tu_turno
-  
-  **Estados:**
-  - PENDIENTE
-  - ENVIADO
-  - FALLIDO
-end note
+note top of audit_events : "Inmutable - Solo INSERT\nParticionado por timestamp (mensual)\nRetención: 7 años (compliance)"
 
-note right of advisor
-  **Estados:**
-  - AVAILABLE
-  - BUSY
-  - OFFLINE
-  
-  **Módulos:** 1-5
-end note
+note top of sqs_processing_log : "Previene procesamiento duplicado\nRetención: 30 días\nCompaction automático"
 
 @enduml

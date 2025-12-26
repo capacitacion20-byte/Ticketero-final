@@ -5,8 +5,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * Clase principal de la aplicación Ticketero
- * Sistema de gestión de tickets con notificaciones en tiempo real
+ * Main application class for the Ticketero System.
+ * Enables scheduling for automated message processing and queue management.
  */
 @SpringBootApplication
 @EnableScheduling

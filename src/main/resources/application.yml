@@ -24,7 +24,7 @@ spring:
 
 # Telegram Configuration
 telegram:
-  bot-token: ${TELEGRAM_BOT_TOKEN:}
+  bot-token: ${TELEGRAM_BOT_TOKEN}
   api-url: https://api.telegram.org/bot
 
 # Actuator Endpoints

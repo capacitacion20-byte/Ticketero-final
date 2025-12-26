@@ -1,26 +1,31 @@
-@startuml Diagrama de Contexto - Sistema Ticketero
+@startuml 01-context-diagram
 !include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
 
-title Diagrama de Contexto (C4 Level 1) - Sistema Ticketero
+LAYOUT_WITH_LEGEND()
 
-' Actores
-Person(cliente, "Cliente/Socio", "Persona que requiere atención en sucursal")
-Person(supervisor, "Supervisor de Sucursal", "Monitorea operación en tiempo real")
+title Sistema Ticketero Digital - Diagrama de Contexto (C4 Level 1)
 
-' Sistema principal
-System(ticketero_api, "API Ticketero", "Sistema de gestión de tickets con notificaciones en tiempo real")
+Person(cliente, "Cliente", "Persona que solicita atención en sucursal bancaria")
+Person(supervisor, "Supervisor", "Encargado de monitorear operación de sucursal")
+Person(ejecutivo, "Ejecutivo", "Asesor que atiende clientes en módulos")
 
-' Sistemas externos
-System_Ext(telegram, "Telegram Bot API", "Servicio de mensajería para notificaciones push")
-System_Ext(terminal, "Terminal Autoservicio", "Kiosco para emisión de tickets")
+System(ticketero, "Sistema Ticketero", "Gestiona tickets digitales, colas y notificaciones automáticas")
 
-' Relaciones
-Rel(cliente, terminal, "Ingresa RUT y selecciona servicio", "Touch screen")
-Rel(terminal, ticketero_api, "Crea ticket", "HTTPS/JSON [POST /api/tickets]")
-Rel(ticketero_api, telegram, "Envía 3 notificaciones", "HTTPS/JSON [Telegram Bot API]")
-Rel(telegram, cliente, "Recibe mensajes de estado", "Mobile App")
-Rel(supervisor, ticketero_api, "Consulta dashboard", "HTTPS [GET /api/admin/dashboard]")
+System_Ext(telegram, "Telegram Bot API", "Servicio de mensajería para notificaciones en tiempo real")
+System_Ext(sqs_standard, "AWS SQS Standard", "Cola de mensajes para notificaciones asíncronas")
+System_Ext(sqs_fifo, "AWS SQS FIFO", "Cola ordenada para eventos críticos de GERENCIA")
+System_Ext(sqs_dlq, "AWS SQS DLQ", "Cola de mensajes fallidos para retry manual")
 
-SHOW_LEGEND()
+Rel(cliente, ticketero, "Crea ticket digital", "HTTPS/JSON")
+Rel(cliente, ticketero, "Consulta estado", "HTTPS/JSON")
+Rel(supervisor, ticketero, "Monitorea dashboard", "HTTPS/WebSocket")
+Rel(ejecutivo, ticketero, "Gestiona atención", "HTTPS/JSON")
+
+Rel(ticketero, telegram, "Envía notificaciones", "HTTPS/JSON")
+Rel(ticketero, sqs_standard, "Publica eventos", "AWS SDK v2")
+Rel(ticketero, sqs_fifo, "Publica eventos críticos", "AWS SDK v2")
+Rel(sqs_standard, ticketero, "Consume mensajes", "Long Polling")
+Rel(sqs_fifo, ticketero, "Consume mensajes ordenados", "Long Polling")
+Rel(sqs_standard, sqs_dlq, "Mensajes fallidos", "Automatic")
 
 @enduml

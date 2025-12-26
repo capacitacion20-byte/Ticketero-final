@@ -1,74 +1,103 @@
-@startuml Secuencia Completa - Sistema Ticketero
+@startuml 02-sequence-diagram
+!theme plain
+title Sistema Ticketero Digital - Flujo End-to-End con SQS
 
-title Flujo End-to-End: Creación de Ticket y Asignación a Asesor
-
-actor Cliente
-participant "Terminal" as Terminal
-participant "TicketController" as Controller
-participant "TicketService" as Service
-participant "TelegramService" as Telegram
+actor Cliente as C
+participant "TicketController" as TC
+participant "TicketService" as TS
 participant "PostgreSQL" as DB
-participant "MessageScheduler" as Scheduler
-participant "QueueProcessor" as QueueProc
-participant "Advisor" as Asesor
+participant "SqsProducer" as SP
+participant "SQS Standard\n(notifications)" as SQS
+participant "QueueProcessor\n(Consumer)" as QP
+participant "TelegramClient" as TG
+participant "SQS DLQ" as DLQ
+actor Supervisor as SUP
+participant "WebSocket" as WS
 
-== Fase 1: Creación de Ticket ==
+== Creación de Ticket ==
+C -> TC: POST /api/tickets\n{rut, queueType, telefono}
+activate TC
 
-Cliente -> Terminal: Ingresa RUT, teléfono, selecciona PERSONAL_BANKER
-Terminal -> Controller: POST /api/tickets
-Controller -> Service: crearTicket(request)
-Service -> DB: INSERT INTO ticket (numero: P01, status: EN_ESPERA, positionInQueue: 5)
-Service -> DB: INSERT INTO mensaje (3 mensajes programados)
-Service --> Controller: TicketResponse(numero: P01, positionInQueue: 5, estimatedWait: 75min)
-Controller --> Terminal: HTTP 201 + JSON
-Terminal --> Cliente: Muestra ticket P01
+TC -> TS: createTicket(request)
+activate TS
 
-== Fase 2: Envío de Mensaje 1 (Inmediato) ==
+TS -> DB: INSERT ticket\n(status=EN_ESPERA)
+DB --> TS: ticket saved
 
-note over Scheduler: Ejecuta cada 60 segundos
-Scheduler -> DB: SELECT mensajes WHERE estadoEnvio=PENDIENTE AND fechaProgramada <= NOW
-DB --> Scheduler: [Mensaje 1: totem_ticket_creado]
-Scheduler -> Telegram: POST sendMessage (chatId, "✅ Ticket P01, posición #5, 75min")
-Telegram --> Scheduler: {ok: true, message_id: 123}
-Scheduler -> DB: UPDATE mensaje SET estadoEnvio=ENVIADO, telegramMessageId=123
-Scheduler --> Cliente: Notificación en Telegram
+TS -> TS: calculatePosition()
+TS -> TS: calculateEstimatedWait()
 
-== Fase 3: Progreso de Cola (cuando posición <= 3) ==
+TS -> SP: publishEvent(TICKET_CREATED)
+activate SP
+SP -> SQS: SendMessage\n{ticketId, eventType, payload}
+note right: VisibilityTimeout: 30s\nLong Polling: 20s
+SQS --> SP: MessageId
+deactivate SP
 
-note over QueueProc: Ejecuta cada 5 segundos
-QueueProc -> DB: Recalcula posiciones de todos los tickets EN_ESPERA
-QueueProc -> DB: UPDATE ticket SET positionInQueue = (nueva posición)
-QueueProc -> DB: SELECT tickets WHERE positionInQueue <= 3 AND status = EN_ESPERA
-DB --> QueueProc: [Ticket P01, posición: 3]
-QueueProc -> DB: UPDATE ticket SET status = PROXIMO
+TS --> TC: TicketResponse
+deactivate TS
+TC --> C: 201 Created\n{numero, posicion, tiempo}
+deactivate TC
 
-note over Scheduler: Detecta Mensaje 2 programado
-Scheduler -> Telegram: POST sendMessage ("⏰ Pronto será tu turno P01")
-Telegram --> Scheduler: {ok: true}
-Scheduler --> Cliente: Notificación Pre-aviso
+== Procesamiento Asíncrono de Notificaciones ==
+QP -> SQS: ReceiveMessage\n(MaxMessages=10, WaitTime=20s)
+activate QP
+SQS --> QP: Message batch
 
-== Fase 4: Asignación Automática a Asesor ==
+loop Para cada mensaje
+    QP -> QP: processTicketEvent()
+    QP -> DB: SELECT ticket details
+    DB --> QP: ticket data
+    
+    QP -> TG: sendMessage(chatId, template)
+    activate TG
+    
+    alt Envío exitoso
+        TG --> QP: telegramMessageId
+        QP -> DB: UPDATE message_records\n(status=ENVIADO)
+        QP -> SQS: DeleteMessage
+        note right: Mensaje procesado exitosamente
+    else Fallo de red (1er intento)
+        TG --> QP: HTTP 500/Timeout
+        QP -> DB: UPDATE attempts=1
+        note right: Reintento automático en 30s\n(Visibility Timeout)
+    else Fallo después de 3 reintentos
+        TG --> QP: Error persistente
+        QP -> DB: UPDATE status=FALLIDO
+        QP -> SQS: DeleteMessage
+        SQS -> DLQ: Move to DLQ
+        note right: Requiere intervención manual
+    end
+    deactivate TG
+end
+deactivate QP
 
-QueueProc -> DB: SELECT advisors WHERE status=AVAILABLE ORDER BY assignedTicketsCount LIMIT 1
-DB --> QueueProc: [Advisor: María González, moduleNumber: 3]
-QueueProc -> DB: UPDATE ticket SET assignedAdvisor=María, assignedModuleNumber=3, status=ATENDIENDO
-QueueProc -> DB: UPDATE advisor SET status=BUSY, assignedTicketsCount=assignedTicketsCount+1
+== Asignación Automática ==
+note over TS: Ejecutivo se libera
+TS -> TS: findNextTicketByPriority()
+TS -> DB: SELECT tickets WHERE status=EN_ESPERA\nORDER BY priority DESC, createdAt ASC
+DB --> TS: next ticket
 
-note over Scheduler: Detecta Mensaje 3 programado
-Scheduler -> Telegram: POST sendMessage ("🔔 ES TU TURNO P01! Módulo 3, Asesora: María González")
-Telegram --> Scheduler: {ok: true}
-Scheduler --> Cliente: Notificación Turno Activo
+TS -> TS: assignToExecutive()
+TS -> DB: UPDATE ticket\n(status=ATENDIENDO, assignedExecutive)
+TS -> SP: publishEvent(TICKET_ASSIGNED)
+SP -> SQS: SendMessage\n{ticketId, TICKET_ASSIGNED}
 
-QueueProc -> Asesor: Notifica en terminal del asesor
-Asesor --> Cliente: Atiende al cliente en módulo 3
+== Dashboard en Tiempo Real ==
+SUP -> WS: Connect WebSocket
+activate WS
+loop Cada 5 segundos
+    WS -> DB: SELECT dashboard metrics
+    DB --> WS: queue stats, advisor status
+    WS -> SUP: Dashboard update\n{totalActive, alerts}
+end
+deactivate WS
 
-== Fase 5: Completar Atención ==
+== Métricas de Observabilidad ==
+note over SQS: CloudWatch Metrics
+note right of SQS: - ApproximateNumberOfMessages\n- ApproximateAgeOfOldestMessage\n- NumberOfMessagesSent\n- NumberOfMessagesReceived
 
-Asesor -> Controller: PUT /api/admin/advisors/1/complete-ticket
-Controller -> Service: completarTicket(ticketId)
-Service -> DB: UPDATE ticket SET status=COMPLETADO
-Service -> DB: UPDATE advisor SET status=AVAILABLE
-Service -> DB: INSERT INTO auditoria (evento: TICKET_COMPLETADO)
-Service --> Controller: {success: true}
+note over DLQ: Alertas automáticas
+note right of DLQ: - DLQ depth > 10\n- Messages older than 1 hour\n- Failed message rate > 5%
 
 @enduml

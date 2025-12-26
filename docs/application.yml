@@ -1,0 +1,195 @@
+# application.yml - Sistema Ticketero Digital
+spring:
+  application:
+    name: ticketero-system
+  
+  # Database Configuration
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:ticketing}
+    username: ${DB_USERNAME:tickets}
+    password: ${DB_PASSWORD:dev123}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  
+  # JPA Configuration
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: ${SHOW_SQL:false}
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+        jdbc:
+          batch_size: 20
+  
+  # Flyway Configuration
+  flyway:
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    validate-on-migrate: true
+    out-of-order: false
+  
+  # WebSocket Configuration
+  websocket:
+    allowed-origins: ${WEBSOCKET_ORIGINS:http://localhost:3000,https://*.banco.com}
+
+# AWS Configuration
+aws:
+  region: ${AWS_REGION:us-east-1}
+  
+  # SQS Configuration
+  sqs:
+    notifications-queue: ${SQS_NOTIFICATIONS_QUEUE_URL:http://localhost:4566/000000000000/ticket-notifications}
+    gerencia-queue: ${SQS_GERENCIA_QUEUE_URL:http://localhost:4566/000000000000/gerencia-events.fifo}
+    notifications-dlq: ${SQS_NOTIFICATIONS_DLQ_URL:http://localhost:4566/000000000000/notifications-dlq}
+    
+    # Consumer Configuration
+    consumer:
+      max-messages: ${SQS_MAX_MESSAGES:10}
+      wait-time-seconds: ${SQS_WAIT_TIME:20}
+      visibility-timeout: ${SQS_VISIBILITY_TIMEOUT:30}
+      
+    # Producer Configuration  
+    producer:
+      message-group-id: ticket-events
+      enable-deduplication: true
+
+# Telegram Configuration
+telegram:
+  bot:
+    token: ${TELEGRAM_BOT_TOKEN:your-bot-token-here}
+    api-url: https://api.telegram.org
+    timeout: ${TELEGRAM_TIMEOUT:30s}
+    
+  # Circuit Breaker Configuration
+  circuit-breaker:
+    failure-rate-threshold: 50
+    wait-duration-in-open-state: 60s
+    sliding-window-size: 10
+
+# Retry Configuration
+retry:
+  telegram:
+    max-attempts: 3
+    initial-delay: 30s
+    multiplier: 2.0
+    max-delay: 120s
+
+# Dashboard Configuration
+dashboard:
+  update-interval: ${DASHBOARD_UPDATE_INTERVAL:5s}
+  websocket-path: /ws/dashboard
+  
+# Monitoring Configuration
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      cloudwatch:
+        namespace: Ticketero/Application
+        enabled: ${CLOUDWATCH_METRICS_ENABLED:true}
+
+# Logging Configuration
+logging:
+  level:
+    com.banco.ticketero: ${LOG_LEVEL:INFO}
+    org.springframework.cloud.aws: DEBUG
+    software.amazon.awssdk: ${AWS_SDK_LOG_LEVEL:WARN}
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level [%X{traceId}] %logger{36} - %msg%n"
+
+# Custom Application Properties
+ticketero:
+  # Queue Configuration
+  queues:
+    caja:
+      average-time-minutes: 5
+      priority: 1
+    personal-banker:
+      average-time-minutes: 15
+      priority: 2
+    empresas:
+      average-time-minutes: 20
+      priority: 3
+    gerencia:
+      average-time-minutes: 30
+      priority: 4
+  
+  # Business Rules
+  business:
+    max-active-tickets-per-customer: 1
+    pre-notification-threshold: 3
+    critical-queue-threshold: 15
+    ticket-number-reset-hour: 0
+  
+  # Security
+  security:
+    hash-salt: ${HASH_SALT:ticketero-salt-2025}
+    admin-users: ${ADMIN_USERS:admin@banco.com,supervisor@banco.com}
+
+---
+# Profile: development
+spring:
+  config:
+    activate:
+      on-profile: development
+  
+  # Development Database
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ticketing_dev
+  
+  # LocalStack Configuration
+aws:
+  sqs:
+    notifications-queue: http://localhost:4566/000000000000/ticket-notifications
+    gerencia-queue: http://localhost:4566/000000000000/gerencia-events.fifo
+    notifications-dlq: http://localhost:4566/000000000000/notifications-dlq
+  
+  # Local AWS Configuration
+  endpoint: http://localhost:4566
+  access-key: test
+  secret-key: test
+
+# Development Logging
+logging:
+  level:
+    com.banco.ticketero: DEBUG
+    org.springframework.cloud.aws: DEBUG
+
+---
+# Profile: production
+spring:
+  config:
+    activate:
+      on-profile: production
+
+# Production Database
+  datasource:
+    hikari:
+      maximum-pool-size: 50
+      minimum-idle: 10
+
+# Production Logging
+logging:
+  level:
+    com.banco.ticketero: INFO
+    org.springframework.cloud.aws: WARN
+    
+# Production Monitoring
+management:
+  metrics:
+    export:
+      cloudwatch:
+        step: 60s
+        batch-size: 20

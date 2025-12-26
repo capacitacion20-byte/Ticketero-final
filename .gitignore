@@ -1,1 +1,3 @@
-/.amazonq
+/.amazonqAWSCLIV2.pkg
+target/
+.DS_Store

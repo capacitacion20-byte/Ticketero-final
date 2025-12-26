@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ticketero Infrastructure - Simplified'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  
+Resources:
+  # SQS Queues
+  TicketQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub 'ticketero-ticket-queue-${Environment}.fifo'
+      FifoQueue: true
+      ContentBasedDeduplication: true
+      VisibilityTimeout: 300
+      MessageRetentionPeriod: 1209600
+
+  TelegramQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub 'ticketero-telegram-queue-${Environment}.fifo'
+      FifoQueue: true
+      ContentBasedDeduplication: true
+      VisibilityTimeout: 300
+      MessageRetentionPeriod: 1209600
+
+  # Secrets Manager
+  DatabasePassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub 'ticketero-db-password-${Environment}'
+      Description: Database password for Ticketero
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "ticketero"}'
+        GenerateStringKey: 'password'
+        PasswordLength: 32
+        ExcludeCharacters: '"@/\'
+
+Outputs:
+  TicketQueueUrl:
+    Description: Ticket Queue URL
+    Value: !Ref TicketQueue
+    Export:
+      Name: !Sub '${AWS::StackName}-TicketQueue-URL'
+
+  TelegramQueueUrl:
+    Description: Telegram Queue URL
+    Value: !Ref TelegramQueue
+    Export:
+      Name: !Sub '${AWS::StackName}-TelegramQueue-URL'
+
+  DatabasePasswordArn:
+    Description: Database Password Secret ARN
+    Value: !Ref DatabasePassword
+    Export:
+      Name: !Sub '${AWS::StackName}-DB-Password-ARN'

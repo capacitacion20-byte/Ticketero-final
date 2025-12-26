@@ -1,0 +1,377 @@
+# cloudwatch-metrics.yml - Configuración de Métricas y Alertas
+
+# Métricas SQS Críticas
+sqs_metrics:
+  # Queue Depth - Número de mensajes en cola
+  - metric_name: "ApproximateNumberOfMessages"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "ticket-notifications"
+    thresholds:
+      warning: 50
+      critical: 100
+    description: "Número de mensajes pendientes en cola de notificaciones"
+    
+  - metric_name: "ApproximateNumberOfMessages"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "notifications-dlq"
+    thresholds:
+      warning: 1
+      critical: 10
+    description: "Mensajes en Dead Letter Queue - requiere intervención"
+    
+  # Message Age - Edad del mensaje más antiguo
+  - metric_name: "ApproximateAgeOfOldestMessage"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "ticket-notifications"
+    thresholds:
+      warning: 300  # 5 minutos
+      critical: 600 # 10 minutos
+    description: "Edad del mensaje más antiguo en segundos"
+    
+  # Throughput Metrics
+  - metric_name: "NumberOfMessagesSent"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "ticket-notifications"
+    description: "Mensajes enviados por minuto"
+    
+  - metric_name: "NumberOfMessagesReceived"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "ticket-notifications"
+    description: "Mensajes recibidos por minuto"
+    
+  - metric_name: "NumberOfMessagesDeleted"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "ticket-notifications"
+    description: "Mensajes procesados exitosamente"
+
+# Métricas de Aplicación Personalizadas
+application_metrics:
+  # Tickets Metrics
+  - metric_name: "TicketsCreated"
+    namespace: "Ticketero/Application"
+    unit: "Count"
+    description: "Número de tickets creados"
+    dimensions:
+      - QueueType
+      - BranchOffice
+      
+  - metric_name: "TicketProcessingTime"
+    namespace: "Ticketero/Application"
+    unit: "Milliseconds"
+    description: "Tiempo de procesamiento de tickets"
+    dimensions:
+      - QueueType
+      
+  - metric_name: "NotificationLatency"
+    namespace: "Ticketero/Application"
+    unit: "Milliseconds"
+    description: "Latencia de envío de notificaciones"
+    dimensions:
+      - MessageType
+      
+  - metric_name: "TelegramApiErrors"
+    namespace: "Ticketero/Application"
+    unit: "Count"
+    description: "Errores de API de Telegram"
+    dimensions:
+      - ErrorType
+      
+  # Queue Metrics
+  - metric_name: "QueueDepth"
+    namespace: "Ticketero/Application"
+    unit: "Count"
+    description: "Profundidad de colas por tipo"
+    dimensions:
+      - QueueType
+      
+  - metric_name: "AverageWaitTime"
+    namespace: "Ticketero/Application"
+    unit: "Seconds"
+    description: "Tiempo promedio de espera"
+    dimensions:
+      - QueueType
+      
+  # Executive Metrics
+  - metric_name: "ExecutivesAvailable"
+    namespace: "Ticketero/Application"
+    unit: "Count"
+    description: "Número de ejecutivos disponibles"
+    dimensions:
+      - QueueType
+      
+  - metric_name: "ExecutiveUtilization"
+    namespace: "Ticketero/Application"
+    unit: "Percent"
+    description: "Utilización de ejecutivos"
+    dimensions:
+      - ExecutiveId
+
+# CloudWatch Alarms Configuration
+cloudwatch_alarms:
+  # SQS Alarms
+  - alarm_name: "SQS-NotificationsQueue-HighDepth"
+    metric_name: "ApproximateNumberOfMessages"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "ticket-notifications"
+    statistic: "Average"
+    period: 300
+    evaluation_periods: 2
+    threshold: 100
+    comparison_operator: "GreaterThanThreshold"
+    alarm_description: "Notifications queue depth is high"
+    alarm_actions:
+      - "arn:aws:sns:us-east-1:123456789012:ticketero-alerts"
+    treat_missing_data: "notBreaching"
+    
+  - alarm_name: "SQS-DLQ-MessagesPresent"
+    metric_name: "ApproximateNumberOfMessages"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "notifications-dlq"
+    statistic: "Average"
+    period: 300
+    evaluation_periods: 1
+    threshold: 0
+    comparison_operator: "GreaterThanThreshold"
+    alarm_description: "Messages present in Dead Letter Queue"
+    alarm_actions:
+      - "arn:aws:sns:us-east-1:123456789012:ticketero-critical-alerts"
+    treat_missing_data: "notBreaching"
+    
+  - alarm_name: "SQS-MessageAge-High"
+    metric_name: "ApproximateAgeOfOldestMessage"
+    namespace: "AWS/SQS"
+    dimensions:
+      QueueName: "ticket-notifications"
+    statistic: "Maximum"
+    period: 300
+    evaluation_periods: 2
+    threshold: 600  # 10 minutes
+    comparison_operator: "GreaterThanThreshold"
+    alarm_description: "Messages are aging in queue"
+    alarm_actions:
+      - "arn:aws:sns:us-east-1:123456789012:ticketero-alerts"
+    treat_missing_data: "notBreaching"
+    
+  # Application Alarms
+  - alarm_name: "App-TelegramApiErrors-High"
+    metric_name: "TelegramApiErrors"
+    namespace: "Ticketero/Application"
+    statistic: "Sum"
+    period: 300
+    evaluation_periods: 2
+    threshold: 10
+    comparison_operator: "GreaterThanThreshold"
+    alarm_description: "High number of Telegram API errors"
+    alarm_actions:
+      - "arn:aws:sns:us-east-1:123456789012:ticketero-alerts"
+    treat_missing_data: "notBreaching"
+    
+  - alarm_name: "App-NotificationLatency-High"
+    metric_name: "NotificationLatency"
+    namespace: "Ticketero/Application"
+    statistic: "Average"
+    period: 300
+    evaluation_periods: 3
+    threshold: 5000  # 5 seconds
+    comparison_operator: "GreaterThanThreshold"
+    alarm_description: "High notification latency"
+    alarm_actions:
+      - "arn:aws:sns:us-east-1:123456789012:ticketero-alerts"
+    treat_missing_data: "notBreaching"
+    
+  - alarm_name: "App-QueueCritical-CAJA"
+    metric_name: "QueueDepth"
+    namespace: "Ticketero/Application"
+    dimensions:
+      QueueType: "CAJA"
+    statistic: "Average"
+    period: 300
+    evaluation_periods: 2
+    threshold: 15
+    comparison_operator: "GreaterThanThreshold"
+    alarm_description: "CAJA queue is critical (>15 waiting)"
+    alarm_actions:
+      - "arn:aws:sns:us-east-1:123456789012:ticketero-alerts"
+    treat_missing_data: "notBreaching"
+
+# Dashboard Configuration
+cloudwatch_dashboard:
+  dashboard_name: "Ticketero-System-Monitoring"
+  widgets:
+    # SQS Metrics Row
+    - type: "metric"
+      title: "SQS Queue Depth"
+      metrics:
+        - namespace: "AWS/SQS"
+          metric_name: "ApproximateNumberOfMessages"
+          dimensions:
+            QueueName: "ticket-notifications"
+        - namespace: "AWS/SQS"
+          metric_name: "ApproximateNumberOfMessages"
+          dimensions:
+            QueueName: "notifications-dlq"
+      period: 300
+      stat: "Average"
+      region: "us-east-1"
+      
+    - type: "metric"
+      title: "SQS Message Age"
+      metrics:
+        - namespace: "AWS/SQS"
+          metric_name: "ApproximateAgeOfOldestMessage"
+          dimensions:
+            QueueName: "ticket-notifications"
+      period: 300
+      stat: "Maximum"
+      region: "us-east-1"
+      
+    - type: "metric"
+      title: "SQS Throughput"
+      metrics:
+        - namespace: "AWS/SQS"
+          metric_name: "NumberOfMessagesSent"
+          dimensions:
+            QueueName: "ticket-notifications"
+        - namespace: "AWS/SQS"
+          metric_name: "NumberOfMessagesReceived"
+          dimensions:
+            QueueName: "ticket-notifications"
+        - namespace: "AWS/SQS"
+          metric_name: "NumberOfMessagesDeleted"
+          dimensions:
+            QueueName: "ticket-notifications"
+      period: 300
+      stat: "Sum"
+      region: "us-east-1"
+      
+    # Application Metrics Row
+    - type: "metric"
+      title: "Tickets Created by Queue Type"
+      metrics:
+        - namespace: "Ticketero/Application"
+          metric_name: "TicketsCreated"
+          dimensions:
+            QueueType: "CAJA"
+        - namespace: "Ticketero/Application"
+          metric_name: "TicketsCreated"
+          dimensions:
+            QueueType: "PERSONAL_BANKER"
+        - namespace: "Ticketero/Application"
+          metric_name: "TicketsCreated"
+          dimensions:
+            QueueType: "EMPRESAS"
+        - namespace: "Ticketero/Application"
+          metric_name: "TicketsCreated"
+          dimensions:
+            QueueType: "GERENCIA"
+      period: 300
+      stat: "Sum"
+      region: "us-east-1"
+      
+    - type: "metric"
+      title: "Queue Depth by Type"
+      metrics:
+        - namespace: "Ticketero/Application"
+          metric_name: "QueueDepth"
+          dimensions:
+            QueueType: "CAJA"
+        - namespace: "Ticketero/Application"
+          metric_name: "QueueDepth"
+          dimensions:
+            QueueType: "PERSONAL_BANKER"
+        - namespace: "Ticketero/Application"
+          metric_name: "QueueDepth"
+          dimensions:
+            QueueType: "EMPRESAS"
+        - namespace: "Ticketero/Application"
+          metric_name: "QueueDepth"
+          dimensions:
+            QueueType: "GERENCIA"
+      period: 300
+      stat: "Average"
+      region: "us-east-1"
+      
+    - type: "metric"
+      title: "Notification Latency"
+      metrics:
+        - namespace: "Ticketero/Application"
+          metric_name: "NotificationLatency"
+          dimensions:
+            MessageType: "TICKET_CREATED"
+        - namespace: "Ticketero/Application"
+          metric_name: "NotificationLatency"
+          dimensions:
+            MessageType: "TICKET_ASSIGNED"
+        - namespace: "Ticketero/Application"
+          metric_name: "NotificationLatency"
+          dimensions:
+            MessageType: "PRE_NOTIFICATION"
+      period: 300
+      stat: "Average"
+      region: "us-east-1"
+      
+    # Error Metrics Row
+    - type: "metric"
+      title: "Telegram API Errors"
+      metrics:
+        - namespace: "Ticketero/Application"
+          metric_name: "TelegramApiErrors"
+          dimensions:
+            ErrorType: "TIMEOUT"
+        - namespace: "Ticketero/Application"
+          metric_name: "TelegramApiErrors"
+          dimensions:
+            ErrorType: "HTTP_ERROR"
+        - namespace: "Ticketero/Application"
+          metric_name: "TelegramApiErrors"
+          dimensions:
+            ErrorType: "NETWORK_ERROR"
+      period: 300
+      stat: "Sum"
+      region: "us-east-1"
+
+# Log Insights Queries
+log_insights_queries:
+  # SQS Processing Errors
+  - query_name: "SQS Processing Errors"
+    log_group: "/aws/ecs/ticketero"
+    query: |
+      fields @timestamp, @message
+      | filter @message like /Failed to process message/
+      | sort @timestamp desc
+      | limit 100
+      
+  # Telegram API Failures
+  - query_name: "Telegram API Failures"
+    log_group: "/aws/ecs/ticketero"
+    query: |
+      fields @timestamp, @message
+      | filter @message like /TelegramApiException/
+      | stats count() by bin(5m)
+      | sort @timestamp desc
+      
+  # High Latency Operations
+  - query_name: "High Latency Operations"
+    log_group: "/aws/ecs/ticketero"
+    query: |
+      fields @timestamp, @message, @duration
+      | filter @duration > 5000
+      | sort @duration desc
+      | limit 50
+      
+  # Queue Depth Analysis
+  - query_name: "Queue Depth Analysis"
+    log_group: "/aws/ecs/ticketero"
+    query: |
+      fields @timestamp, queueType, queueDepth
+      | filter queueDepth > 10
+      | stats avg(queueDepth), max(queueDepth) by queueType, bin(5m)
+      | sort @timestamp desc
